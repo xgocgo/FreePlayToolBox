@@ -55,24 +55,6 @@ object OptimizationRepository {
     suspend fun batteryWhitelisted(pkg: String): Boolean =
         Shell.runAsync("dumpsys deviceidle whitelist").out.contains(pkg)
 
-    // ---- 无线 ADB ----
-    suspend fun wifiAdbEnabled(): Boolean =
-        Shell.runAsync("getprop service.adb.tcp.port").out.trim() == "5555"
-
-    suspend fun setWifiAdb(enabled: Boolean) {
-        if (enabled) {
-            Shell.runAsync("setprop service.adb.tcp.port 5555")
-        } else {
-            Shell.runAsync("setprop service.adb.tcp.port -1")
-        }
-        Shell.runAsync("setprop ctl.restart adbd")
-    }
-
-    suspend fun wifiAdbIp(): String {
-        val out = Shell.runAsync("ip -4 addr show wlan0").out
-        return Regex("inet (\\d+\\.\\d+\\.\\d+\\.\\d+)").find(out)?.groupValues?.get(1) ?: "未知"
-    }
-
     // ---- 屏幕录制 ----
     suspend fun startScreenRecord(): String? {
         val path = "/sdcard/Download/DSH-Go/rec_${System.currentTimeMillis()}.mp4"

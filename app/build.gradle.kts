@@ -27,8 +27,8 @@ android {
         applicationId = "com.freeplay.toolbox"
         minSdk = 24
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.13.0"
+        versionCode = 31
+        versionName = "0.13.1"
     }
 
     buildTypes {

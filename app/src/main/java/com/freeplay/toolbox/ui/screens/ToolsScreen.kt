@@ -129,8 +129,6 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
     var brightness by remember { mutableStateOf("128") }
     var brightnessSlider by remember { mutableFloatStateOf(128f) }
     var autoRotate by remember { mutableStateOf(true) }
-    var wifiAdb by remember { mutableStateOf(false) }
-    var wifiAdbIp by remember { mutableStateOf("-") }
     var recording by remember { mutableStateOf(false) }
     var ovLoad by remember { mutableStateOf(false) }
     var ovProcess by remember { mutableStateOf(false) }
@@ -167,8 +165,6 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
             brightness = Shell.runAsync("settings get system screen_brightness").out.trim()
             brightness.toIntOrNull()?.let { brightnessSlider = it.toFloat() }
             autoRotate = Shell.runAsync("settings get system accelerometer_rotation").out.trim() == "1"
-            wifiAdb = com.freeplay.toolbox.data.OptimizationRepository.wifiAdbEnabled()
-            if (wifiAdb) wifiAdbIp = com.freeplay.toolbox.data.OptimizationRepository.wifiAdbIp()
             battery = BatteryRepository.load()
             screen = ScreenRepository.load()
             screen.let {
@@ -211,9 +207,9 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
         Category("屏幕", "屏幕 分辨率 密度 亮度 旋转 截屏 触控", "分辨率/DPI、亮度、自动旋转、截屏", Icons.Filled.Devices),
         Category("显示", "显示 暗色 触摸 指针 布局 开发者", "暗色模式、触摸显示、指针位置、布局边界", Icons.Filled.Visibility),
         Category("系统设置", "动画 速度 指针 熄屏 设置", "动画速度、指针速度、熄屏时间", Icons.Filled.Settings),
-        Category("系统操作", "重启 recovery bootloader 关机 adb 无线 录制 录屏", "重启、无线 ADB、屏幕录制", Icons.Filled.PowerSettingsNew),
+        Category("系统操作", "重启 recovery bootloader 关机 录制 录屏", "重启、屏幕录制", Icons.Filled.PowerSettingsNew),
         Category("设备控制", "dhizuku 设备 相机 静音 锁屏 状态栏 代理 隐藏 卸载", "Dhizuku 设备所有者能力", Icons.Filled.Smartphone),
-        Category("工具", "工具 伪装 短信 命令 收藏 adb", "伪装短信、自定义命令、收藏夹", Icons.Filled.Build),
+        Category("工具", "工具 伪装 短信 命令 收藏", "伪装短信、自定义命令、收藏夹", Icons.Filled.Build),
         Category("悬浮窗", "悬浮窗 监视 负载 进程 帧率 温度 内存 cpu", "负载/进程/帧率/温度悬浮监视器", Icons.Filled.Visibility),
         Category("网络", "网络 ip dns wifi 网关 私有dns", "IP/DNS/WiFi 信息与私有 DNS 设置", Icons.Filled.Settings),
         Category("通知", "通知 常驻 屏蔽 静音 状态栏", "活动通知列表、按包屏蔽、隐藏常驻", Icons.Filled.Visibility),
@@ -773,33 +769,6 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
         // ===================== 系统操作 =====================
         if (cat == "系统操作") {
         item { SectionTitle("系统操作") }
-
-        item {
-            NeonCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("无线 ADB", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (wifiAdb) "已开启 · $wifiAdbIp:5555" else "关闭中（开启后可用电脑无线调试）",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = wifiAdb,
-                        enabled = AppState.shizukuGranted,
-                        onCheckedChange = { on ->
-                            scope.launch {
-                                com.freeplay.toolbox.data.OptimizationRepository.setWifiAdb(on)
-                                wifiAdb = on
-                                if (on) wifiAdbIp = com.freeplay.toolbox.data.OptimizationRepository.wifiAdbIp()
-                                toast = if (on) "无线 ADB 已开启（重启后失效）" else "无线 ADB 已关闭"
-                            }
-                        },
-                    )
-                }
-            }
-        }
 
         item {
             NeonCard {
