@@ -13,7 +13,8 @@ import com.freeplay.toolbox.MainActivity
 object GuardNotify {
     private const val CHANNEL = "power_guard"
     const val MAIN_ID = 4102
-    const val DAEMON_ID = 4103
+    // 两个前台服务共用同一个通知 ID，避免主服务和守护进程各显示一条重复常驻通知。
+    const val DAEMON_ID = MAIN_ID
 
     private fun channel(c: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -47,5 +48,5 @@ object GuardNotify {
         build(c, MAIN_ID, "关机前检查已开启", "按电源键关机时会先检查未解冻的应用")
 
     fun daemon(c: Context): Notification =
-        build(c, DAEMON_ID, "关机检查守护进程", "主服务被杀时负责拉起")
+        build(c, DAEMON_ID, "关机前检查已开启", "按电源键关机时会先检查未解冻的应用")
 }

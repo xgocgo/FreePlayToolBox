@@ -7,10 +7,13 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.freeplay.toolbox.core.Shell
 import com.freeplay.toolbox.data.NotifyRules
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +29,12 @@ data class NotifyInfo(
     val title: String,
     val text: String,
     val ongoing: Boolean,
+    val time: Long,
+)
+
+data class NotifyHit(
+    val ruleSerialized: String,
+    val title: String,
     val time: Long,
 )
 
@@ -53,6 +62,39 @@ class NotifyListener : NotificationListenerService() {
             private set
         var lastEvent by mutableStateOf("")
             private set
+
+        /** 最近命中的规则（用于规则预览和命中计数），最多保留 100 条。 */
+        val hits = mutableStateListOf<NotifyHit>()
+        private const val HIT_PREF = "toolbox_prefs"
+        private const val HIT_KEY = "notify_rule_hits"
+
+        private fun loadHits(context: Context) {
+            val raw = context.getSharedPreferences(HIT_PREF, Context.MODE_PRIVATE).getString(HIT_KEY, "[]") ?: "[]"
+            val loaded = runCatching {
+                val array = JSONArray(raw)
+                (0 until array.length()).mapNotNull { index ->
+                    val o = array.optJSONObject(index) ?: return@mapNotNull null
+                    NotifyHit(o.optString("rule"), o.optString("title"), o.optLong("time"))
+                }.takeLast(100)
+            }.getOrDefault(emptyList())
+            hits.clear()
+            hits.addAll(loaded)
+        }
+
+        private fun recordHit(context: Context, hit: NotifyHit) {
+            hits.add(hit)
+            if (hits.size > 100) hits.removeAt(0)
+            val array = JSONArray()
+            hits.forEach { h ->
+                array.put(JSONObject().apply {
+                    put("rule", h.ruleSerialized)
+                    put("title", h.title.take(180))
+                    put("time", h.time)
+                })
+            }
+            context.getSharedPreferences(HIT_PREF, Context.MODE_PRIVATE)
+                .edit().putString(HIT_KEY, array.toString()).apply()
+        }
 
         @Volatile
         private var instance: NotifyListener? = null
@@ -166,6 +208,7 @@ class NotifyListener : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        loadHits(applicationContext)
     }
 
     override fun onDestroy() {
@@ -230,9 +273,13 @@ class NotifyListener : NotificationListenerService() {
      */
     private fun hide(n: StatusBarNotification) {
         val key = n.key
+        val matchingRules = NotifyRules.load(this).filter { it.matches(n) }
+        matchingRules.forEach { rule ->
+            recordHit(this, NotifyHit(rule.serialized, notificationTitle(n), System.currentTimeMillis()))
+        }
         // 记下命中的规则和原件，恢复时要原样帖回去
         runCatching {
-            NotifyRules.load(this).filter { it.matches(n) }.forEach { r ->
+            matchingRules.forEach { r ->
                 parked[r.serialized] = n
                 if (parked.size > 40) parked.remove(parked.keys.first())
             }
@@ -287,8 +334,16 @@ class NotifyListener : NotificationListenerService() {
         return NotifyRules.load(this).any { it.matches(sbn) }
     }
 
+    private fun notificationTitle(sbn: StatusBarNotification): String {
+        val ex = sbn.notification?.extras
+        return ex?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            ?.ifBlank { ex?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty() }
+            .orEmpty()
+    }
+
     private fun refresh() {
         runCatching {
+            items.clear()
             activeNotifications?.forEach { sbn ->
                 if (!shouldSuppress(sbn)) {
                     items[sbn.key] = toInfo(sbn)

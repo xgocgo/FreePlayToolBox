@@ -28,9 +28,9 @@ data class PermInfo(
         get() {
             val base = protectionLevel and 0xF
             return when {
-                base == 1 -> "系统/签名权限，仅系统或应用签名本身可授予，Shizuku 也无法修改"
-                base == 2 -> "危险权限，可通过开关修改"
-                base == 3 -> "签名权限，仅当应用与声明者签名一致时可授予，Shizuku 无法修改"
+                base == 2 -> "签名权限，仅系统或应用签名本身可授予，Shizuku 也无法修改"
+                base == 1 -> "危险权限，可通过开关修改"
+                base == 3 -> "特殊签名/特权权限，系统可能拒绝修改"
                 base == 0x10 -> "特权权限，仅系统应用可授予，Shizuku 无法修改"
                 base == 4 -> "内部权限，系统内部使用"
                 else -> "非运行时权限（安装时授予），无法动态修改"
@@ -124,17 +124,23 @@ object AppDetailRepository {
         val perms = requested.map { name ->
             val short = name.substringAfterLast('.')
             val op = PermissionNames.appOpsOp(short)
-            // 以 protectionLevel 为准判断能否动态修改：dangerous(2) 或带 development flag(0x20)
+            // Android PermissionInfo 常量：NORMAL=0、DANGEROUS=1、SIGNATURE=2。
+            // 只有危险权限或 development flag 才作为可修改候选，签名权限不可强行当作普通权限。
             val prot = try {
                 pm.getPermissionInfo(name, 0).protectionLevel
             } catch (_: Throwable) {
                 0
             }
             val base = prot and 0xF
-            val modifiable = base == 2 || (prot and 0x20) != 0
+            val modifiable = base == 1 || (prot and 0x20) != 0
+            val granted = try {
+                pm.checkPermission(name, app.pkg) == PackageManager.PERMISSION_GRANTED
+            } catch (_: Throwable) {
+                grantedMap[name] ?: false
+            }
             PermInfo(
                 fullName = name,
-                granted = grantedMap[name] ?: false,
+                granted = granted || (grantedMap[name] ?: false),
                 runtime = modifiable || (runtimeSet.contains(name) && base == 0),
                 opName = op,
                 opMode = op?.let { opModeMap[it] },

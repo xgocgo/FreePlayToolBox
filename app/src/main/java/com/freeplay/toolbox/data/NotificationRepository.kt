@@ -99,9 +99,10 @@ object NotificationRepository {
     /** 读取 POST_NOTIFICATIONS 运行时权限是否已授予；null = 无法判断 */
     suspend fun permissionGranted(pkg: String): Boolean? = withContext(Dispatchers.IO) {
         val out = Shell.runAsync("pm check-permission $pkg android.permission.POST_NOTIFICATIONS").out
+        val text = out.trim().lowercase()
         when {
-            out.contains("granted=true") -> true
-            out.contains("granted=false") || out.contains("Permission") && out.contains("denied") -> false
+            text.contains("granted=true") || text == "granted" || text.endsWith(" granted") || text == "true" -> true
+            text.contains("granted=false") || text == "denied" || text.endsWith(" denied") || text == "false" -> false
             else -> null
         }
     }

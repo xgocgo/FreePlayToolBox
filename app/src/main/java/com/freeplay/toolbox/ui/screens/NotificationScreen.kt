@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -65,6 +66,10 @@ fun NotificationScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var toast by remember { mutableStateOf<String?>(null) }
     var manualPkg by remember { mutableStateOf("") }
     var manualMode by remember { mutableStateOf<String?>(null) }
+    var keywordPkg by remember { mutableStateOf("") }
+    var includeKeywords by remember { mutableStateOf("") }
+    var excludeKeywords by remember { mutableStateOf("") }
+    var keywordIgnoreCase by remember { mutableStateOf(true) }
 
     BackHandler { onBack() }
 
@@ -208,6 +213,72 @@ fun NotificationScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
 
+            // ---------- 关键词规则 ----------
+            item {
+                val includes = includeKeywords.split(',').map(String::trim).filter(String::isNotEmpty)
+                val excludes = excludeKeywords.split(',').map(String::trim).filter(String::isNotEmpty)
+                val previewRule = if (keywordPkg.isBlank() || (includes.isEmpty() && excludes.isEmpty())) {
+                    null
+                } else {
+                    NotifyRule(
+                        pkg = keywordPkg.trim(), id = -1, tag = null,
+                        label = "关键词：${includes.joinToString("、")}",
+                        includeKeywords = includes, excludeKeywords = excludes,
+                        ignoreCase = keywordIgnoreCase,
+                    )
+                }
+                NeonCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("关键词精准隐藏", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "同一应用内按通知标题或正文匹配；多个关键词用逗号分隔。可填写排除词避免误命中。",
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = keywordPkg, onValueChange = { keywordPkg = it },
+                            placeholder = { Text("包名，如 com.example.app") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = includeKeywords, onValueChange = { includeKeywords = it },
+                            placeholder = { Text("包含关键词（逗号分隔）") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = excludeKeywords, onValueChange = { excludeKeywords = it },
+                            placeholder = { Text("排除关键词（可选，逗号分隔）") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = keywordIgnoreCase, onCheckedChange = { keywordIgnoreCase = it })
+                            Text("忽略大小写", fontSize = 12.sp)
+                        }
+                        if (previewRule != null) {
+                            val matches = list.filter {
+                                previewRule.matchesInfo(it.pkg, it.title, it.text)
+                            }
+                            val ruleToSave = previewRule
+                            Text(
+                                "预览：当前活动通知 ${matches.size} 条会命中" +
+                                    if (matches.isEmpty()) "" else "（${matches.take(3).joinToString("、") { it.title.ifBlank { "无标题" } }}）",
+                                fontSize = 11.sp,
+                                color = if (matches.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else NeonRed,
+                                maxLines = 2,
+                            )
+                            Button(
+                                enabled = keywordPkg.isNotBlank() && (includes.isNotEmpty() || excludes.isNotEmpty()),
+                                onClick = {
+                                    ruleToSave?.let { NotifyRules.add(context, it) }
+                                    rules = NotifyRules.load(context)
+                                    val hits = NotifyListener.applyNow()
+                                    toast = "关键词规则已保存，命中 $hits 条"
+                                },
+                            ) { Text("保存关键词规则") }
+                        }
+                    }
+                }
+            }
+
             // ---------- 活动通知 ----------
             item { SectionTitle("当前通知（${list.size}）") }
 
@@ -272,11 +343,31 @@ fun NotificationScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         Column(Modifier.weight(1f)) {
                             Text(r.label, fontSize = 13.sp, maxLines = 1)
                             Text(
-                                "${r.pkg} · id=${r.id}",
+                                if (r.isKeywordRule) "${r.pkg} · 关键词规则" else "${r.pkg} · id=${r.id}",
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
+                            val hitCount = NotifyListener.hits.count { it.ruleSerialized == r.serialized }
+                            val latestHit = NotifyListener.hits.lastOrNull { it.ruleSerialized == r.serialized }
+                            if (r.isKeywordRule) {
+                                Text(
+                                    r.keywordDescription() + " · 命中 $hitCount 次",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                            } else {
+                                Text("命中 $hitCount 次", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            latestHit?.let { hit ->
+                                Text(
+                                    "最近：${hit.title.ifBlank { "无标题" }} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(hit.time))}",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                            }
                         }
                         SmallPill("恢复", false) {
                             NotifyRules.remove(context, r)

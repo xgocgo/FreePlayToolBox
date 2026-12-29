@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -214,6 +216,9 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
         Category("网络", "网络 ip dns wifi 网关 私有dns", "IP/DNS/WiFi 信息与私有 DNS 设置", Icons.Filled.Settings),
         Category("通知", "通知 常驻 屏蔽 静音 状态栏", "活动通知列表、按包屏蔽、隐藏常驻", Icons.Filled.Visibility),
         Category("隐私", "隐私 审计 相机 麦克风 位置 传感器", "敏感权限的最近访问记录", Icons.Filled.Visibility),
+        Category("能力与权限", "能力 权限 自查 appops 文件 访问 使用统计 系统设置 悬浮窗", "本应用实际能力状态与 shell 快速授权", Icons.Filled.Security),
+        Category("状态栏图标", "状态栏 图标 黑名单 隐藏 蓝牙 闹钟 电池", "隐藏/恢复闹钟、蓝牙、电池等图标", Icons.Filled.Visibility),
+        Category("使用统计", "使用统计 前台时长 应用 时长 排序", "读取各应用最近 24 小时前台时长", Icons.Filled.Timeline),
     )
 
     if (subScreen == "network") {
@@ -222,6 +227,12 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
         NotificationScreen(onBack = { subScreen = null }, modifier = modifier)
     } else if (subScreen == "privacy") {
         PrivacyScreen(onBack = { subScreen = null }, modifier = modifier)
+    } else if (subScreen == "capability") {
+        CapabilityScreen(onBack = { subScreen = null }, modifier = modifier)
+    } else if (subScreen == "statusbar") {
+        StatusBarScreen(onBack = { subScreen = null }, modifier = modifier)
+    } else if (subScreen == "usage") {
+        UsageStatsScreen(onBack = { subScreen = null }, modifier = modifier)
     } else if (cat == null) {
         Column(
             modifier
@@ -356,11 +367,12 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
                                     ),
                                 ) {
                                     scope.launch {
-                                        Shell.runAsync(
-                                            "dumpsys battery set level $lv && " +
-                                                "dumpsys battery set status ${if (lv >= 99) 5 else 2} && " +
-                                                "dumpsys battery set ac 1"
-                                        )
+                                        val command = if (simulateCharging) {
+                                            "dumpsys battery set level $lv && dumpsys battery set status ${if (lv >= 99) 5 else 2} && dumpsys battery set ac 1 && dumpsys battery set usb 0 && dumpsys battery set wireless 0"
+                                        } else {
+                                            "dumpsys battery set level $lv && dumpsys battery set status 3 && dumpsys battery set ac 0 && dumpsys battery set usb 0 && dumpsys battery set wireless 0"
+                                        }
+                                        Shell.runAsync(command)
                                         toast = if (simulateCharging) "已模拟为 ${lv}% 充电中" else "已模拟为 ${lv}% 放电中"
                                     }
                                 }
@@ -1001,7 +1013,7 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
         }
         }
 
-        if (cat == "网络" || cat == "通知" || cat == "隐私") {
+        if (cat == "网络" || cat == "通知" || cat == "隐私" || cat == "能力与权限" || cat == "状态栏图标" || cat == "使用统计") {
             item {
                 NeonCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1010,17 +1022,23 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
                             when (cat) {
                                 "网络" -> "查看 IP / 网关 / DNS，设置私有 DNS（可加密查询、屏蔽广告域名）"
                                 "通知" -> "列出当前活动通知，按包屏蔽全部通知；常驻通知同样可隐藏"
+                                "能力与权限" -> "查看本应用实际权限与特殊访问状态；用 shell 尝试授权"
+                                "状态栏图标" -> "修改系统 secure 设置，隐藏/恢复指定状态栏图标"
+                                "使用统计" -> "读取 Android 提供的最近 24 小时应用前台时长"
                                 else -> "统计相机、麦克风、位置、身体活动的最近访问时间"
                             },
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Button(
-                            enabled = AppState.shizukuGranted || cat == "网络",
+                            enabled = AppState.shizukuGranted || cat == "网络" || cat == "能力与权限" || cat == "使用统计",
                             onClick = {
                                 subScreen = when (cat) {
                                     "网络" -> "network"
                                     "通知" -> "notify"
+                                    "能力与权限" -> "capability"
+                                    "状态栏图标" -> "statusbar"
+                                    "使用统计" -> "usage"
                                     else -> "privacy"
                                 }
                             },

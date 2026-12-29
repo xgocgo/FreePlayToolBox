@@ -292,6 +292,10 @@ fun AppsScreen(modifier: Modifier = Modifier) {
                             app = app,
                             selected = selected.containsKey(app.pkg),
                             inSelectMode = selected.isNotEmpty(),
+                            addedPermissions = app.addedPermissions,
+                            removedPermissions = app.removedPermissions,
+                            addedComponents = app.addedComponents,
+                            removedComponents = app.removedComponents,
                             onClick = {
                                 if (selected.isNotEmpty()) {
                                     if (selected.containsKey(app.pkg)) selected.remove(app.pkg)
@@ -345,17 +349,22 @@ fun AppsScreen(modifier: Modifier = Modifier) {
                     val result = runBatch(action, targets) { done, total ->
                         progressText = "${action.title}中 $done/$total"
                     }
-                    targets.forEach { app ->
-                        com.freeplay.toolbox.data.OperationLog.append(
-                            context, app.pkg, app.label,
-                            logActionOf(action), undoCommandOf(action, app.pkg),
-                        )
+                    if (action == BatchAction.FREEZE || action == BatchAction.UNFREEZE) {
+                        result.succeededPkgs.forEach { pkg ->
+                            val app = targets.firstOrNull { it.pkg == pkg } ?: return@forEach
+                            com.freeplay.toolbox.data.OperationLog.append(
+                                context, app.pkg, app.label,
+                                logActionOf(action), undoCommandOf(action, app.pkg),
+                                beforeState = if (action == BatchAction.FREEZE) "可用" else "冻结",
+                                afterState = if (action == BatchAction.FREEZE) "冻结" else "可用",
+                            )
+                        }
                     }
                     selected.clear()
                     progressText = null
                     load(true)
                     running = false
-                    toast = result
+                    toast = result.message
                 }
             },
         )
@@ -366,9 +375,10 @@ private suspend fun runBatch(
     action: BatchAction,
     apps: List<com.freeplay.toolbox.data.AppInfo>,
     onProgress: (Int, Int) -> Unit,
-): String {
+): BatchResult {
     var okCount = 0
     val fails = mutableListOf<String>()
+    val succeededPkgs = mutableListOf<String>()
     val total = apps.size
     apps.forEachIndexed { i, app ->
         onProgress(i + 1, total)
@@ -379,12 +389,17 @@ private suspend fun runBatch(
             BatchAction.UNFREEZE -> Shell.unsuspend(app.pkg)
             BatchAction.FORCE_STOP -> Shell.forceStop(app.pkg)
         }
-        if (r.ok) okCount++ else fails.add("${app.pkg}: ${r.message()}")
+        if (r.ok) {
+            okCount++
+            succeededPkgs += app.pkg
+        } else fails.add("${app.pkg}: ${r.message()}")
     }
     var msg = "${action.title}完成 $okCount/$total"
     if (fails.isNotEmpty()) msg += "\n" + fails.take(3).joinToString("\n")
-    return msg
+    return BatchResult(msg, succeededPkgs)
 }
+
+private data class BatchResult(val message: String, val succeededPkgs: List<String>)
 
 /** 各操作的撤销命令（空 = 不可撤销） */
 private fun undoCommandOf(action: BatchAction, pkg: String): String = when (action) {
@@ -407,9 +422,14 @@ private fun AppItem(
     app: AppInfo,
     selected: Boolean,
     inSelectMode: Boolean,
+    addedPermissions: List<String>,
+    removedPermissions: List<String>,
+    addedComponents: List<String>,
+    removedComponents: List<String>,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    var permissionChangesExpanded by rememberSaveable(app.pkg) { mutableStateOf(false) }
     androidx.compose.material3.Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -452,6 +472,36 @@ private fun AppItem(
                             com.freeplay.toolbox.ui.components.StatusPill(
                                 "已停用", com.freeplay.toolbox.ui.theme.NeonRed,
                             )
+                        }
+                    }
+                }
+                if (addedPermissions.isNotEmpty() || removedPermissions.isNotEmpty() ||
+                    addedComponents.isNotEmpty() || removedComponents.isNotEmpty()
+                ) {
+                    TextButton(
+                        onClick = { permissionChangesExpanded = !permissionChangesExpanded },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    ) {
+                        Text(
+                            if (permissionChangesExpanded) "收起本次更新变化" else "本次更新权限/组件变化",
+                            fontSize = 11.sp,
+                            color = NeonCyan,
+                        )
+                    }
+                    if (permissionChangesExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (addedPermissions.isNotEmpty()) {
+                                Text("新增：${addedPermissions.joinToString("、")}", fontSize = 10.sp)
+                            }
+                            if (removedPermissions.isNotEmpty()) {
+                                Text("移除：${removedPermissions.joinToString("、")}", fontSize = 10.sp)
+                            }
+                            if (addedComponents.isNotEmpty()) {
+                                Text("新增组件：${addedComponents.joinToString("、")}", fontSize = 10.sp)
+                            }
+                            if (removedComponents.isNotEmpty()) {
+                                Text("移除组件：${removedComponents.joinToString("、")}", fontSize = 10.sp)
+                            }
                         }
                     }
                 }

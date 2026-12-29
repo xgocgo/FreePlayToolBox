@@ -188,6 +188,7 @@ fun OptimizationScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             enabled = AppState.shizukuGranted && !busy,
                             onCheckedChange = { want ->
                                 scope.launch {
+                                    val before = states.contains(app.pkg)
                                     withContext(Dispatchers.IO) {
                                         when (mode) {
                                             OptMode.NOTIFY -> OptimizationRepository.setNotifications(app.pkg, want)
@@ -206,7 +207,11 @@ fun OptimizationScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                                         OptMode.BACKGROUND -> if (want) "取消限制" else OperationLog.Action.BG_LIMIT.label
                                         OptMode.BATTERY -> if (want) OperationLog.Action.BATTERY_NO_OPT.label else "移出白名单"
                                     }
-                                    OperationLog.append(context, app.pkg, app.label, action)
+                                    OperationLog.append(
+                                        context, app.pkg, app.label, action,
+                                        beforeState = if (before) "开启/受限" else "关闭/未受限",
+                                        afterState = if (want) "开启/受限" else "关闭/未受限",
+                                    )
                                     toast = "${app.label}：$action"
                                 }
                             },

@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
@@ -18,10 +19,13 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Accessibility
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +42,8 @@ import com.freeplay.toolbox.core.AppState
 import com.freeplay.toolbox.core.CrashLogger
 import com.freeplay.toolbox.core.RemoteConfig
 import com.freeplay.toolbox.core.Shell
+import com.freeplay.toolbox.core.ShizukuManager
+import com.freeplay.toolbox.data.ConfigBackup
 import com.freeplay.toolbox.guard.GuardPrefs
 import com.freeplay.toolbox.guard.PowerGuardService
 import com.freeplay.toolbox.ui.components.CrashReportDialog
@@ -48,6 +54,14 @@ import com.freeplay.toolbox.ui.theme.NeonCyan
 import com.freeplay.toolbox.ui.theme.NeonGreen
 import com.freeplay.toolbox.ui.theme.NeonPurple
 import com.freeplay.toolbox.ui.theme.NeonRed
+
+private data class ShizukuDiagnostic(
+    val alive: Boolean,
+    val authorized: Boolean,
+    val version: Int,
+    val shellOk: Boolean?,
+    val shellDetail: String = "",
+)
 
 @Composable
 fun SettingsScreen(modifier: Modifier = Modifier) {
@@ -67,6 +81,37 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var toast by remember { mutableStateOf<String?>(null) }
     var guardOn by remember { mutableStateOf(GuardPrefs.enabled(context)) }
+    var shizukuCheckRunning by remember { mutableStateOf(false) }
+    var shizukuDiagnostic by remember { mutableStateOf<ShizukuDiagnostic?>(null) }
+    var exportTreeUri by remember {
+        mutableStateOf(context.getSharedPreferences("toolbox_prefs", 0).getString("backup_tree_uri", "") ?: "")
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val snap = withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { ConfigBackup.parse(it.readText()) } }.getOrNull()
+                }
+                if (snap == null) toast = "备份文件解析失败"
+                else {
+                    ConfigBackup.apply(context, snap)
+                    toast = "已导入备份：通知规则 ${snap.notificationRules.size} 条、方案 ${snap.profileGroups.size + snap.appProfiles.size} 个"
+                }
+            }
+        }
+    }
+    val exportFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            exportTreeUri = uri.toString()
+            context.getSharedPreferences("toolbox_prefs", 0).edit().putString("backup_tree_uri", exportTreeUri).apply()
+            toast = "已设置自定义备份目录"
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(toast) {
         toast?.let {
@@ -191,7 +236,6 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                 Switch(checked = guardOn, onCheckedChange = { setGuard(it) })
             },
         )
-
         if (guardOn) {
             KsuListItem(
                 icon = Icons.Filled.Accessibility,
@@ -254,7 +298,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         KsuListItem(
             icon = Icons.Filled.Description,
             title = "导出配置",
-            subtitle = "收藏命令、筛选偏好、冻结清单 → Download/DSH-Go/backup_*.json",
+            subtitle = if (exportTreeUri.isBlank()) "默认保存到 Download/backup_*.json" else "已设置自定义目录，点击可重新选择",
             tint = NeonCyan,
             onClick = {
                 scope.launch {
@@ -264,7 +308,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                             .map { it.pkg to it.label }
                     }
                     val f = withContext(Dispatchers.IO) {
-                        com.freeplay.toolbox.data.ConfigBackup.export(context, frozen)
+                        com.freeplay.toolbox.data.ConfigBackup.export(context, frozen, exportTreeUri.ifBlank { null })
                     }
                     backups = com.freeplay.toolbox.data.ConfigBackup.listBackups()
                     toast = if (f != null) "已导出：${f.name}" else "导出失败（检查存储权限）"
@@ -272,25 +316,28 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
             },
         )
 
-        backups.take(3).forEach { f ->
-            KsuListItem(
-                icon = Icons.Filled.Description,
-                title = "导入：${f.name}",
-                subtitle = "${f.length() / 1024} KB · 覆盖筛选偏好，合并收藏命令",
-                tint = NeonPurple,
-                onClick = {
-                    scope.launch {
-                        val snap = withContext(Dispatchers.IO) {
-                            com.freeplay.toolbox.data.ConfigBackup.parse(f.readText())
-                        }
-                        if (snap == null) {
-                            toast = "文件解析失败"
-                        } else {
-                            com.freeplay.toolbox.data.ConfigBackup.apply(context, snap)
-                            toast = "已导入：收藏 ${snap.favCommands.size} 条，冻结记录 ${snap.frozenApps.size} 项"
-                        }
-                    }
-                },
+        KsuListItem(
+            icon = Icons.Filled.Folder,
+            title = "备份保存目录",
+            subtitle = if (exportTreeUri.isBlank()) "默认：Download（点击选择自定义文件夹）" else "已自定义（点击更换）",
+            tint = NeonPurple,
+            onClick = { exportFolderLauncher.launch(null) },
+        )
+
+        KsuListItem(
+            icon = Icons.Filled.Description,
+            title = "从文件导入配置",
+            subtitle = "选择 backup_*.json，导入收藏、通知规则、应用方案和用户设置",
+            tint = NeonPurple,
+            onClick = { importLauncher.launch("application/json") },
+        )
+
+        if (backups.isNotEmpty()) {
+            Text(
+                "手机上已有 ${backups.size} 个备份文件，可点击上方按钮选择要导入的文件。",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
 
@@ -346,6 +393,61 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
 
 
         SectionTitle("关于")
+
+        KsuListItem(
+            icon = Icons.Filled.Build,
+            title = "Shizuku 连接诊断",
+            subtitle = shizukuDiagnostic?.let { d ->
+                "Binder ${if (d.alive) "通过" else "失败"} · 授权 ${if (d.authorized) "通过" else "失败"} · 版本 ${if (d.version >= 0) d.version else "不可读"} · Shell ${d.shellOk?.let { if (it) "通过" else "失败" } ?: "未测试"}"
+            } ?: "分别检查 Binder、授权、版本，并实际运行 echo DSH_OK",
+            tint = if (shizukuDiagnostic?.shellOk == true) NeonGreen else NeonPurple,
+            onClick = {
+                if (!shizukuCheckRunning) {
+                    shizukuCheckRunning = true
+                    scope.launch {
+                        val alive = ShizukuManager.isBinderAlive()
+                        val authorized = alive && ShizukuManager.hasPermission()
+                        val version = if (alive) ShizukuManager.version() else -1
+                        val (shellOk, shellDetail) = if (authorized) {
+                            val result = withContext(Dispatchers.IO) { Shell.runAsync("echo DSH_OK") }
+                            val outputMatches = result.out.trim() == "DSH_OK"
+                            (result.ok && outputMatches) to if (result.ok && outputMatches) {
+                                "echo DSH_OK → DSH_OK (exit 0)"
+                            } else {
+                                "exit=${result.exitCode}; stdout=${result.out.trim().ifEmpty { "<空>" }}; stderr=${result.err.trim().ifEmpty { "<空>" }}"
+                            }
+                        } else {
+                            null to if (!alive) "未执行：Shizuku Binder 不在线" else "未执行：本应用尚未获得 Shizuku 授权"
+                        }
+                        shizukuDiagnostic = ShizukuDiagnostic(alive, authorized, version, shellOk, shellDetail)
+                        shizukuCheckRunning = false
+                    }
+                }
+            },
+        )
+        shizukuDiagnostic?.let { d ->
+            androidx.compose.material3.Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Binder：${if (d.alive) "通过（服务在线）" else "失败（服务离线或不可达）"}", fontSize = 12.sp)
+                    Text("授权：${if (d.authorized) "通过" else "失败/未授权"}", fontSize = 12.sp)
+                    Text("Shizuku version：${if (d.version >= 0) d.version else "不可读"}", fontSize = 12.sp)
+                    Text("Shell 实测：${d.shellOk?.let { if (it) "通过" else "失败" } ?: "未执行"}", fontSize = 12.sp)
+                    Text(d.shellDetail, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (d.shellOk != true) {
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Shizuku 诊断", d.shellDetail))
+                            toast = "诊断失败说明已复制"
+                        }) { Text("复制失败说明") }
+                    }
+                }
+            }
+        }
+        if (shizukuCheckRunning) Text("正在执行连接诊断…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         KsuListItem(
             icon = Icons.Filled.Info,

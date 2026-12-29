@@ -615,6 +615,24 @@ private fun copyToClipboard(context: android.content.Context, text: String) {
     }
 }
 
+/** Static guidance only: Android still decides how and whether each permission is enforced. */
+private fun permissionRiskHint(perm: com.freeplay.toolbox.data.PermInfo): Pair<String, String>? {
+    val name = (perm.fullName + " " + (perm.opName ?: "")).uppercase()
+    return when {
+        "CAMERA" in name -> "相机 · 敏感" to "允许访问相机；留意拍摄/扫码等功能的使用场景。"
+        "RECORD_AUDIO" in name || "MICROPHONE" in name -> "麦克风 · 敏感" to "允许采集麦克风音频；留意录音、通话等功能。"
+        "LOCATION" in name -> "位置 · 敏感" to "可能用于定位或附近设备功能；精度取决于授予的权限。"
+        "SMS" in name || "MMS" in name -> "短信 · 高影响" to "可能读取或发送短信；授予前确认应用确实需要此功能。"
+        "POST_NOTIFICATIONS" in name || "NOTIFICATION" in name -> "通知" to "控制应用通知显示；不代表通知内容访问权限。"
+        "CONTACTS" in name -> "联系人 · 敏感" to "可能读取或修改通讯录；检查联系人相关功能用途。"
+        "READ_MEDIA" in name || "READ_EXTERNAL_STORAGE" in name || "READ_MEDIA_VISUAL_USER_SELECTED" in name ->
+            "媒体 · 敏感" to "允许访问部分照片、视频或音频；具体范围由 Android 版本和选择器决定。"
+        "REQUEST_INSTALL_PACKAGES" in name || "INSTALL_PACKAGES" in name ->
+            "安装应用 · 高影响" to "可能请求安装其他应用；系统仍会按自身流程提示或限制。"
+        else -> null
+    }
+}
+
 @Composable
 private fun PermRow(
     perm: com.freeplay.toolbox.data.PermInfo,
@@ -641,6 +659,13 @@ private fun PermRow(
                         enabled = enabled,
                     )
                 }
+            }
+            permissionRiskHint(perm)?.let { (label, hint) ->
+                Text(
+                    "$label：$hint",
+                    fontSize = 10.sp,
+                    color = NeonPurple,
+                )
             }
             if (!perm.runtime) {
                 Text(
