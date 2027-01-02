@@ -12,16 +12,24 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.freeplay.toolbox.ui.screens.AppsScreen
 import com.freeplay.toolbox.ui.screens.DashboardScreen
 import com.freeplay.toolbox.ui.screens.SettingsScreen
 import com.freeplay.toolbox.ui.screens.ToolsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
@@ -36,7 +44,35 @@ private val tabs = listOf(
 fun MainNav() {
     var current by rememberSaveable { mutableStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     var unread by remember { mutableStateOf<List<com.freeplay.toolbox.core.Announcement>>(emptyList()) }
+    var updateInfo by remember { mutableStateOf<com.freeplay.toolbox.core.ReleaseInfo?>(null) }
+    var lastUpdateCheck by remember { mutableStateOf(0L) }
+
+    fun checkUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - lastUpdateCheck < 5000) return
+        lastUpdateCheck = now
+        scope.launch {
+            val info = withContext(Dispatchers.IO) {
+                com.freeplay.toolbox.core.RemoteConfig.latestRelease(context)
+            } ?: return@launch
+            val currentVersion = com.freeplay.toolbox.core.RemoteConfig.selfVersion(context)
+            if (!com.freeplay.toolbox.core.RemoteConfig.shouldOfferUpdate(info, currentVersion)) return@launch
+            if (info.versionName == com.freeplay.toolbox.core.RemoteConfig.skippedUpdateVersion(context)) return@launch
+            updateInfo = info
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { checkUpdate() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) checkUpdate()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 启动时只弹未读公告；关闭后标记已读，之后仅在首页常驻显示
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -52,6 +88,19 @@ fun MainNav() {
                 unread = emptyList()
             },
         )
+    }
+
+    if (unread.isEmpty()) {
+        updateInfo?.let { info ->
+            com.freeplay.toolbox.ui.components.UpdateDialog(
+                info = info,
+                currentVersion = com.freeplay.toolbox.core.RemoteConfig.selfVersion(context),
+                onDismiss = {
+                    updateInfo = null
+                    lastUpdateCheck = 0L
+                },
+            )
+        }
     }
 
     Scaffold(

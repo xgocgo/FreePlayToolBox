@@ -47,6 +47,7 @@ object RemoteConfig {
     private const val KEY_READ_IDS = "read_announce_ids"
     private const val KEY_CACHE = "ann_cache"
     private const val KEY_EDIT_URL = "ann_edit_url"
+    private const val KEY_SKIP_UPDATE = "skip_update_version"
 
     private const val REPO = "xgocgo/FreePlayToolBox"
     private const val BRANCH = "master"
@@ -338,6 +339,16 @@ object RemoteConfig {
         return compareVersions(remote, current) > 0
     }
 
+    /** 用户点过“跳过这个版本”的版本号；同版本不再自动弹更新。 */
+    fun skippedUpdateVersion(c: Context): String =
+        c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .getString(KEY_SKIP_UPDATE, "") ?: ""
+
+    fun skipUpdateVersion(c: Context, version: String) {
+        c.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SKIP_UPDATE, version.trim()).apply()
+    }
+
     /** 只比较数字段，忽略 v 前缀、-beta 等后缀；非法段按 0 处理。 */
     fun compareVersions(a: String, b: String): Int {
         fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V")
@@ -398,7 +409,12 @@ object RemoteConfig {
     }
 
     /** 下载到本地，返回文件路径；支持镜像回落 */
-    suspend fun download(c: Context, candidates: List<String>, fileName: String): String? =
+    suspend fun download(
+        c: Context,
+        candidates: List<String>,
+        fileName: String,
+        onProgress: ((Long, Long?) -> Unit)? = null,
+    ): String? =
         withContext(Dispatchers.IO) {
             val dir = java.io.File("/sdcard/Download/DSH-Go")
             if (!dir.exists()) dir.mkdirs()
@@ -414,7 +430,18 @@ object RemoteConfig {
                     }
                     if (conn.responseCode !in 200..299) continue
                     conn.inputStream.use { input ->
-                        out.outputStream().use { output -> input.copyTo(output) }
+                        out.outputStream().use { output ->
+                            val total = conn.contentLengthLong.takeIf { it > 0 }
+                            var copied = 0L
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                copied += read
+                                onProgress?.invoke(copied, total)
+                            }
+                        }
                     }
                     if (out.length() > 100_000) return@withContext out.absolutePath
                 } catch (_: Throwable) {

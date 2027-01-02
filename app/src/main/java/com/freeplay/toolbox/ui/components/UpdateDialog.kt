@@ -48,6 +48,7 @@ fun UpdateDialog(
     var status by remember { mutableStateOf<String?>(null) }
     var downloadedPath by remember { mutableStateOf<String?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf<Float?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(toast) {
         toast?.let {
@@ -89,7 +90,20 @@ fun UpdateDialog(
                 }
                 if (busy) {
                     Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    val p = progress
+                    if (p != null) {
+                        LinearProgressIndicator(
+                            progress = { p.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "${(p * 100).toInt()}%",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
                 }
             }
         },
@@ -118,16 +132,26 @@ fun UpdateDialog(
                     }
                     busy = true
                     status = "正在下载（直连失败会自动换镜像）…"
+                    progress = 0f
                     scope.launch {
                         val path = withContext(Dispatchers.IO) {
                             RemoteConfig.download(
                                 context,
                                 RemoteConfig.downloadCandidates(info.downloadUrl),
                                 "update_${info.versionName}.apk",
-                            )
+                            ) { done, total ->
+                                if (total != null) {
+                                    val p = (done.toFloat() / total).coerceIn(0f, 1f)
+                                    scope.launch {
+                                        progress = p
+                                        status = "正在下载 ${(p * 100).toInt()}%"
+                                    }
+                                }
+                            }
                         }
                         if (path == null) {
                             busy = false
+                            progress = null
                             status = null
                             toast = "下载失败：所有源都不可达"
                         } else {
@@ -136,10 +160,12 @@ fun UpdateDialog(
                             val actual = withContext(Dispatchers.IO) { RemoteConfig.sha256(path) }
                             if (expected != null && actual != null && !actual.equals(expected, true)) {
                                 busy = false
+                                progress = null
                                 status = "校验不通过，已丢弃"
                                 toast = "安装包校验失败，可能下载损坏"
                             } else {
                                 busy = false
+                                progress = null
                                 downloadedPath = path
                                 status = if (expected != null) "下载完成，校验通过" else "下载完成（无校验值）"
                             }
@@ -157,8 +183,19 @@ fun UpdateDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) {
-                Text("以后再说", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row {
+                TextButton(
+                    onClick = {
+                        RemoteConfig.skipUpdateVersion(context, info.versionName)
+                        onDismiss()
+                    },
+                    enabled = !busy,
+                ) {
+                    Text("跳过这个版本", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                }
+                TextButton(onClick = onDismiss, enabled = !busy) {
+                    Text("稍后再说", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                }
             }
         },
     )
