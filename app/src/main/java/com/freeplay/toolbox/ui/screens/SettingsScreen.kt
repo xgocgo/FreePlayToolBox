@@ -3,6 +3,7 @@ package com.freeplay.toolbox.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.TextButton
@@ -72,9 +73,6 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     var online by remember { mutableStateOf(RemoteConfig.onlineEnabled(context)) }
     var updateCheck by remember { mutableStateOf(RemoteConfig.updateEnabled(context)) }
     var showPrivacy by remember { mutableStateOf(false) }
-    var workerUrl by remember {
-        mutableStateOf(RemoteConfig.customSources(context).joinToString("\n"))
-    }
     var checking by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<com.freeplay.toolbox.core.ReleaseInfo?>(null) }
     var downloading by remember { mutableStateOf(false) }
@@ -359,8 +357,18 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         if (online) {
             KsuListItem(
                 icon = Icons.Filled.Description,
+                title = "清空公告缓存",
+                subtitle = "公告固定从内置 Gitee 源读取；缓存异常时点这里，回首页会自动重新拉取",
+                tint = NeonPurple,
+                onClick = {
+                    RemoteConfig.clearAnnouncementCache(context)
+                    toast = "已清空本机公告缓存；回首页或重新进入应用会自动拉取"
+                },
+            )
+            KsuListItem(
+                icon = Icons.Filled.Description,
                 title = "检查在线更新",
-                subtitle = "从 GitHub 读取版本号，下载走镜像回落",
+                subtitle = "优先读取 Gitee 公告里的 update 信息，否则从 GitHub 读取版本号；下载走镜像回落",
                 tint = NeonPurple,
                 onClick = {
                     if (checking) return@KsuListItem
@@ -370,8 +378,10 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                         checking = false
                         if (r == null) {
                             toast = "检查失败（网络不通或已关闭更新）"
-                        } else if (RemoteConfig.isNewer(r.versionName, RemoteConfig.selfVersion(context))) {
+                        } else if (RemoteConfig.shouldOfferUpdate(r, RemoteConfig.selfVersion(context))) {
                             updateInfo = r
+                        } else if (r.minVersion.isNotBlank() || r.maxVersion.isNotBlank()) {
+                            toast = "当前版本 ${RemoteConfig.selfVersion(context)} 不在该更新的推送范围内"
                         } else {
                             toast = "已是最新版本 ${RemoteConfig.selfVersion(context)}"
                         }

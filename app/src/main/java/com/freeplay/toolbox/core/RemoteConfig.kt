@@ -15,6 +15,7 @@ data class Announcement(
     val body: String,
     val level: String = "info",
     val image: String = "",
+    val publishedAt: String = "",
 )
 
 data class ReleaseInfo(
@@ -24,6 +25,8 @@ data class ReleaseInfo(
     val downloadUrl: String,
     val digest: String?,
     val size: Long,
+    val minVersion: String = "",
+    val maxVersion: String = "",
 )
 
 /**
@@ -42,12 +45,13 @@ object RemoteConfig {
     const val KEY_UPDATE = "net_update"          // 更新检查
     private const val KEY_UUID = "install_id"
     private const val KEY_READ_IDS = "read_announce_ids"
-    private const val KEY_WORKER = "ann_worker_url"
     private const val KEY_CACHE = "ann_cache"
     private const val KEY_EDIT_URL = "ann_edit_url"
 
     private const val REPO = "xgocgo/FreePlayToolBox"
     private const val BRANCH = "master"
+    private const val GITEE_ANN =
+        "https://gitee.com/zhy3860770417/toolbox-ann/raw/master/announcements.json"
 
     // ---------- 开关 ----------
 
@@ -87,11 +91,10 @@ object RemoteConfig {
      * 2. jsDelivr + 时间戳 —— 绕过 CDN 缓存
      * 3. raw.githubusercontent —— 实时但国内常被阻断
      */
-    private fun announceUrls(c: Context): List<String> {
+    private fun announceUrls(): List<String> {
         val bust = System.currentTimeMillis() / 60000
-        val self = customSources(c).map { it.trimEnd('/') }
-        return self + listOf(
-            "https://gitee.com/zhy3860770417/toolbox-ann/raw/master/announcements.json?t=$bust",
+        return listOf(
+            "$GITEE_ANN?t=$bust",
             "https://api.github.com/repos/$REPO/contents/announcements.json?ref=$BRANCH",
             "https://cdn.jsdelivr.net/gh/$REPO@$BRANCH/announcements.json?t=$bust",
             "https://raw.githubusercontent.com/$REPO/$BRANCH/announcements.json",
@@ -149,6 +152,17 @@ object RemoteConfig {
         return null
     }
 
+    /** 拉取一个 JSON 源并解出纯文本（兼容 GitHub contents 的 base64 包装）。 */
+    private fun fetchSourceText(url: String): String? {
+        val raw = httpGet(url, json = url.contains("api.github.com")) ?: return null
+        return unwrapContent(raw)
+    }
+
+    /** 清空本机公告缓存（用于源已删除公告但页面仍显示旧缓存）。 */
+    fun clearAnnouncementCache(c: Context) {
+        c.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY_CACHE).apply()
+    }
+
     /** GitHub contents 接口返回的是 base64 包裹的 JSON，这里统一解成纯文本 */
     private fun unwrapContent(raw: String): String {
         val trimmed = raw.trim()
@@ -163,16 +177,6 @@ object RemoteConfig {
         }
     }
 
-    /** 用户填写的自定义源（每行一个，按顺序尝试） */
-    fun customSources(c: Context): List<String> =
-        (c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_WORKER, "") ?: "")
-            .lines().map { it.trim() }.filter { it.isNotEmpty() }
-
-    fun workerUrl(c: Context): String = customSources(c).firstOrNull() ?: ""
-
-    fun setWorkerUrl(c: Context, url: String) =
-        c.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_WORKER, url.trim()).apply()
-
     /** 保存最近一次成功拉取的公告，供离线时展示 */
     private fun saveCache(c: Context, list: List<Announcement>) {
         val arr = org.json.JSONArray()
@@ -180,6 +184,7 @@ object RemoteConfig {
             arr.put(JSONObject().apply {
                 put("id", a.id); put("title", a.title)
                 put("body", a.body); put("level", a.level); put("image", a.image)
+                if (a.publishedAt.isNotBlank()) put("publishedAt", a.publishedAt)
             })
         }
         c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -200,6 +205,7 @@ object RemoteConfig {
                     body = o.optString("body"),
                     level = o.optString("level", "info"),
                     image = o.optString("image", ""),
+                    publishedAt = o.optString("publishedAt", ""),
                 )
             }
         }.getOrDefault(emptyList())
@@ -223,9 +229,8 @@ object RemoteConfig {
         if (!announceEnabled(c)) return@withContext emptyList()
         val read = readIds(c)
 
-        for (u in announceUrls(c)) {
-            var text = httpGet(u, json = true) ?: continue
-            text = unwrapContent(text)
+        for (u in announceUrls()) {
+            var text = fetchSourceText(u) ?: continue
             if (!text.trimStart().startsWith("{")) {
                 text = extractJson(text) ?: continue
             }
@@ -242,6 +247,7 @@ object RemoteConfig {
                         body = o.optString("body", ""),
                         level = o.optString("level", "info"),
                         image = o.optString("image", ""),
+                        publishedAt = o.optString("publishedAt", ""),
                     )
                 }
             }.getOrNull() ?: continue
@@ -266,36 +272,93 @@ object RemoteConfig {
 
     // ---------- 在线更新 ----------
 
+    /**
+     * 把自定义源 JSON 里的 update 对象解析成 ReleaseInfo。
+     * 约定格式：{"update":{"versionName":"0.15.0","downloadUrl":"https://...",
+     * "notes":"...","sha256":"...","size":12345}}
+     */
+    private fun parseUpdate(text: String): ReleaseInfo? {
+        val json = if (text.trimStart().startsWith("{")) text else extractJson(text) ?: return null
+        return runCatching {
+            val root = JSONObject(json)
+            val upd = root.optJSONObject("update") ?: return@runCatching null
+            val version = upd.optString("versionName", "")
+                .ifBlank { upd.optString("version", "") }
+                .ifBlank { upd.optString("tag", "") }
+                .removePrefix("v")
+                .trim()
+            val url = upd.optString("downloadUrl", "")
+                .ifBlank { upd.optString("url", "") }
+                .ifBlank { upd.optString("apk", "") }
+                .trim()
+            if (version.isBlank() || url.isBlank()) return@runCatching null
+            ReleaseInfo(
+                tag = "v$version",
+                versionName = version,
+                notes = upd.optString("notes", "").ifBlank { upd.optString("body", "") },
+                downloadUrl = url,
+                digest = upd.optString("sha256", "").ifBlank { upd.optString("digest", "") }
+                    .removePrefix("sha256:").takeIf { it.isNotBlank() },
+                size = upd.optLong("size", 0L),
+                minVersion = upd.optString("minVersion", "").trim(),
+                maxVersion = upd.optString("maxVersion", "").trim(),
+            )
+        }.getOrNull()
+    }
+
     suspend fun latestRelease(c: Context): ReleaseInfo? = withContext(Dispatchers.IO) {
         if (!updateEnabled(c)) return@withContext null
-        val text = httpGet("https://api.github.com/repos/$REPO/releases/latest", json = true) ?: return@withContext null
-        runCatching {
-            val o = JSONObject(text)
-            val tag = o.optString("tag_name", "")
-            val assets = o.optJSONArray("assets")
-            val a = if (assets != null && assets.length() > 0) assets.getJSONObject(0) else null
-            ReleaseInfo(
-                tag = tag,
-                versionName = tag.removePrefix("v"),
-                notes = o.optString("body", ""),
-                downloadUrl = a?.optString("browser_download_url", "") ?: "",
-                digest = a?.optString("digest", "")?.removePrefix("sha256:")?.takeIf { it.isNotBlank() },
-                size = a?.optLong("size", 0L) ?: 0L,
-            ).takeIf { it.versionName.isNotBlank() && it.downloadUrl.isNotBlank() }
-        }.getOrNull()
+        // 同时读取 Gitee 公告、GitHub 公告和 GitHub Release，取版本号最高的一个，避免旧公告 update 挡住新版本。
+        val bust = System.currentTimeMillis() / 60000
+        val candidates = mutableListOf<ReleaseInfo>()
+        fetchSourceText("$GITEE_ANN?t=$bust")?.let { parseUpdate(it)?.let(candidates::add) }
+        fetchSourceText("https://api.github.com/repos/$REPO/contents/announcements.json?ref=$BRANCH")
+            ?.let { parseUpdate(it)?.let(candidates::add) }
+        httpGet("https://api.github.com/repos/$REPO/releases/latest", json = true)?.let { text ->
+            runCatching {
+                val o = JSONObject(text)
+                val tag = o.optString("tag_name", "")
+                val assets = o.optJSONArray("assets")
+                val a = if (assets != null && assets.length() > 0) assets.getJSONObject(0) else null
+                ReleaseInfo(
+                    tag = tag,
+                    versionName = tag.removePrefix("v"),
+                    notes = o.optString("body", ""),
+                    downloadUrl = a?.optString("browser_download_url", "") ?: "",
+                    digest = a?.optString("digest", "")?.removePrefix("sha256:")?.takeIf { it.isNotBlank() },
+                    size = a?.optLong("size", 0L) ?: 0L,
+                ).takeIf { it.versionName.isNotBlank() && it.downloadUrl.isNotBlank() }
+            }.getOrNull()?.let(candidates::add)
+        }
+        candidates.maxWithOrNull { a, b -> compareVersions(a.versionName, b.versionName) }
     }
 
     /** 当前版本是否低于远程版本 */
     fun isNewer(remote: String, current: String): Boolean {
-        fun parts(v: String) = v.removePrefix("v").split(".").mapNotNull { it.toIntOrNull() }
-        val a = parts(remote)
-        val b = parts(current)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
+        return compareVersions(remote, current) > 0
+    }
+
+    /** 只比较数字段，忽略 v 前缀、-beta 等后缀；非法段按 0 处理。 */
+    fun compareVersions(a: String, b: String): Int {
+        fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-').substringBefore('+')
+            .split('.').map { it.toIntOrNull() ?: 0 }
+        val pa = parts(a)
+        val pb = parts(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val x = pa.getOrElse(i) { 0 }
+            val y = pb.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
         }
-        return false
+        return 0
+    }
+
+    /** 该更新是否应推送给当前版本：必须更高，且落在 minVersion..maxVersion 之间（留空表示不限）。 */
+    fun shouldOfferUpdate(remote: ReleaseInfo, current: String): Boolean {
+        if (!isNewer(remote.versionName, current)) return false
+        if (remote.minVersion.isNotBlank() && compareVersions(current, remote.minVersion) < 0) return false
+        if (remote.maxVersion.isNotBlank() && compareVersions(current, remote.maxVersion) > 0) return false
+        return true
     }
 
     /** 下载地址的多源候选：GitHub 直连 + 国内镜像前缀 */

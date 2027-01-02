@@ -54,6 +54,13 @@ fun AnnouncementDialog(
                         fontWeight = FontWeight.Medium,
                         color = accent,
                     )
+                    if (a.publishedAt.isNotBlank()) {
+                        Text(
+                            "发布于 ${a.publishedAt}",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (a.image.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         RemoteImage(

@@ -30,14 +30,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeplay.toolbox.core.AppState
@@ -57,20 +62,40 @@ import com.freeplay.toolbox.ui.theme.NeonRed
 @Composable
 fun DashboardScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var info by remember { mutableStateOf(DeviceRepository.load(context)) }
     var battery by remember { mutableStateOf<BatteryInfo?>(null) }
     var selinux by remember { mutableStateOf("读取中…") }
     var slotSuffix by remember { mutableStateOf("读取中…") }
     var toast by remember { mutableStateOf<String?>(null) }
     var announcements by remember { mutableStateOf<List<com.freeplay.toolbox.core.Announcement>>(emptyList()) }
+    var refreshingAnnouncements by remember { mutableStateOf(false) }
     var dismissed by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var readIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    LaunchedEffect(Unit) {
-        readIds = com.freeplay.toolbox.core.RemoteConfig.readIds(context)
-        val list = com.freeplay.toolbox.core.RemoteConfig.fetchAnnouncements(context, onlyUnread = false)
-        if (list.isNotEmpty()) announcements = list
+    fun refreshAnnouncements(showToast: Boolean = false) {
+        if (refreshingAnnouncements) return
+        refreshingAnnouncements = true
+        scope.launch {
+            readIds = com.freeplay.toolbox.core.RemoteConfig.readIds(context)
+            val list = com.freeplay.toolbox.core.RemoteConfig.fetchAnnouncements(context, onlyUnread = false)
+            announcements = list
+            refreshingAnnouncements = false
+            if (showToast) {
+                toast = if (list.isEmpty()) "已刷新：当前没有公告" else "已刷新：${list.size} 条公告"
+            }
+        }
+    }
+
+    // 每次进入应用/回到前台都自动刷新公告列表，避免继续显示旧缓存。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshAnnouncements()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(toast) {
@@ -168,14 +193,14 @@ fun DashboardScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        if (announcements.isNotEmpty()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("公告", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("公告", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (announcements.isNotEmpty()) {
                 val unread = announcements.count { it.id !in readIds }
                 if (unread > 0) {
                     Spacer(Modifier.padding(start = 6.dp))
@@ -184,7 +209,19 @@ fun DashboardScreen(modifier: Modifier = Modifier) {
                         MaterialTheme.colorScheme.primary,
                     )
                 }
-                Spacer(Modifier.weight(1f))
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (refreshingAnnouncements) "刷新中…" else "刷新",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable(enabled = !refreshingAnnouncements) {
+                        refreshAnnouncements(showToast = true)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            if (announcements.isNotEmpty()) {
                 Text(
                     "全部标为已读",
                     fontSize = 11.sp,
@@ -242,6 +279,13 @@ fun DashboardScreen(modifier: Modifier = Modifier) {
                                 fontSize = 10.sp,
                                 color = accent,
                             )
+                            if (a.publishedAt.isNotBlank()) {
+                                Text(
+                                    "发布于 ${a.publishedAt}",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         com.freeplay.toolbox.ui.components.SmallPill(
                             if (isRead) "已读" else "未读",

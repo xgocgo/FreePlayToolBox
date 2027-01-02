@@ -48,7 +48,7 @@ object ConfigBackup {
                 put("settings", JSONObject().apply {
                     val keys = listOf(
                         "net_online", "net_update", "notify_hide_rules", "read_announce_ids",
-                        "guard_enabled", "install_id", "ann_cache", "ann_worker_url", "ann_edit_url",
+                        "guard_enabled", "install_id", "ann_cache", "ann_edit_url",
                     )
                     keys.forEach { key ->
                         if (prefs.contains(key)) {

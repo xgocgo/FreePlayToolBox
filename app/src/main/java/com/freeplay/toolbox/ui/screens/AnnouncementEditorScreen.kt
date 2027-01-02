@@ -69,6 +69,7 @@ data class DraftItem(
     val body: String = "",
     val level: String = "info",
     val image: String = "",
+    val publishedAt: String = "",
 )
 
 /**
@@ -136,6 +137,7 @@ fun AnnouncementEditorScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                                 body = o.optString("body"),
                                 level = o.optString("level", "info"),
                                 image = o.optString("image", ""),
+                                publishedAt = o.optString("publishedAt", ""),
                             )
                         )
                     }
@@ -154,6 +156,7 @@ fun AnnouncementEditorScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                 put("body", d.body)
                 put("level", d.level)
                 if (d.image.isNotBlank()) put("image", d.image)
+                if (d.publishedAt.isNotBlank()) put("publishedAt", d.publishedAt)
             })
         }
         context.getSharedPreferences("toolbox_prefs", Context.MODE_PRIVATE)
@@ -178,6 +181,7 @@ fun AnnouncementEditorScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                 put("body", d.body)
                 put("level", d.level)
                 if (d.image.isNotBlank()) put("image", d.image.trim())
+                put("publishedAt", d.publishedAt.ifBlank { nowText() })
             })
         }
         root.put("items", arr)
@@ -463,8 +467,11 @@ private fun RemoteThumb(url: String) {
 
 private fun newDraft(index: Int): DraftItem {
     val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date())
-    return DraftItem(id = "ann-$ts-$index")
+    return DraftItem(id = "ann-$ts-$index", publishedAt = nowText())
 }
+
+private fun nowText(): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date())
 
 private fun copyToClipboard(context: Context, text: String) {
     runCatching {
